@@ -182,7 +182,7 @@ test("ui diagnostic latency benchmark skeleton", async ({ page }) => {
   );
 
   const squigglyError = page.locator(".monaco-editor .squiggly-error").first();
-  const problemIndicator = new TheiaProblemIndicator(theiaApp.statusBar);
+  const problemIndicator = new TheiaProblemIndicator(theiaApp);
   if (scenario === "hover-context") {
     const hoverTargets = scenarioDefinition.hoverTargets || [];
     if (hoverTargets.length === 0) {

@@ -83,9 +83,18 @@ jobs:
         run: npm ci
       - name: ESLint and Prettier
         run: npm run lint
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm run test:unit
 
   test:
     needs: lint
+    # Off: keycloak-test.aet.cit.tum.de answers GitHub-hosted runners with 403,
+    # so every run failed at the login. Run the suite locally from the TUM
+    # network instead (README, "Run the e2e suite locally"). Turn this back on
+    # once a runner inside the TUM network or a firewall exception exists.
+    if: false
     timeout-minutes: 60
     # Was `[self-hosted, e2e-test]`, which no registered runner answers to. The
     # only self-hosted runners in this org are two ARC scale sets on the student
@@ -138,8 +147,6 @@ jobs:
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
         run: npm ci
-      - name: Unit tests
-        run: npm run test:unit
       - name: Run Playwright tests
         # A hang must end here, with the summary and report still uploaded
         # afterwards, not eat the whole job.
