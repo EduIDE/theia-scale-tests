@@ -8,7 +8,7 @@ import {
   SESSION_FILE,
 } from "./auth-files";
 import { clearLocks } from "./locks";
-import { recordMetric } from "./metrics";
+import { METRICS_DIR, recordMetric } from "./metrics";
 
 class LoginError extends Error {
   constructor(
@@ -101,6 +101,8 @@ export default async function globalSetup() {
   fs.mkdirSync(AUTH_DIR, { recursive: true });
   // Nothing from an earlier run may stay locked.
   clearLocks();
+  // The summary reads every file here, so metrics of an earlier run would pass as current.
+  fs.rmSync(METRICS_DIR, { recursive: true, force: true });
   const needs = (vars: string[]) => {
     for (const v of vars)
       if (!process.env[v]) throw new Error(`${v} must be set, see README`);

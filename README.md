@@ -74,7 +74,7 @@ The suite targets EduIDE 3.0 (Go control plane, new landing page). The landing p
 ### Where the suite runs
 
 1. Locally, as described in "Run the e2e suite locally". This is the only way at the moment.
-2. CI (`functional-tests.yml`) on pull requests, pushes to main, `workflow_dispatch` and when EduIDE-deployment calls it after a deploy of e2e (`deploy.yml`, job `e2e-tests`). The `lint` job runs ESLint, Prettier, the typecheck and the unit tests. The e2e `test` job is switched off with `if: false` because of the Keycloak block above; a call from EduIDE-deployment therefore reports success without an e2e run. Switch it back on once a runner inside the TUM network or a firewall exception exists. It then reads `LANDINGPAGE_URL` from the `environment` input (the landing page hostname, the same string as the EduIDE-deployment environment name) or, without an input, from the repository variable `LANDINGPAGE_URL`.
+2. CI (`functional-tests.yml`) on pull requests, pushes to main, `workflow_dispatch` and when EduIDE-deployment calls it after a deploy of e2e (`deploy.yml`, job `e2e-tests`). The `lint` job runs ESLint, Prettier, the typecheck and the unit tests. The e2e `test` job is switched off with `if: false` because of the Keycloak block above; a call from EduIDE-deployment therefore succeeds without an e2e run, and the lint job leaves a warning saying so. Switch it back on once a runner inside the TUM network or a firewall exception exists. It then reads `LANDINGPAGE_URL` from the `environment` input (the landing page hostname, the same string as the EduIDE-deployment environment name) or, without an input, from the repository variable `LANDINGPAGE_URL`.
 
 ## Run Tests
 
@@ -206,7 +206,7 @@ The Keycloak login runs in Playwright's global setup (`fixtures/utils/global-log
 
 ### Metrics
 
-Specs record durations as Playwright annotations (HTML report) and as one JSON file each in `test-data/metrics/`, which the workflow uploads with the report:
+Specs record durations as Playwright annotations (HTML report) and as one JSON file each in `test-data/metrics/`, which the workflow uploads with the report. Global setup empties the folder at the start of every run, so a single-spec run does not show metrics of an earlier run:
 
 ```json
 {

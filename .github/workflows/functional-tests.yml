@@ -87,6 +87,13 @@ jobs:
         run: npm run typecheck
       - name: Unit tests
         run: npm run test:unit
+      # Remove together with `if: false` on the test job. A caller such as
+      # EduIDE-deployment shows this warning, so its green run does not read
+      # as a passed e2e check.
+      - name: Note that the e2e suite did not run
+        run: |
+          echo "::warning title=e2e suite not run::The e2e job is switched off (Keycloak blocks GitHub-hosted runners). Run it locally, see the theia-scale-tests README."
+          echo "**e2e suite not run:** the job is switched off because Keycloak blocks GitHub-hosted runners. Run it locally, see the theia-scale-tests README." >> "$GITHUB_STEP_SUMMARY"
 
   test:
     needs: lint
