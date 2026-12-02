@@ -15,46 +15,74 @@ This repository provides E2E integration tests for EduIDE 3.0 (Theia based IDEs 
 - Scaled tests run via the Playwright [Artillery](https://artillery.io) Framework or natively only using Playwright
 - Make sure, that Sessions per User and max instanecs per App Definition is high enough set on the cluster!
 
-## Setup
+## Run the e2e suite locally
 
-- Environment variables
-  - Duplicate `playwright.env.template` to `playwright.env` (gitignored) and fill it in:
-    - `KEYCLOAK_USER` / `KEYCLOAK_PWD`: a user that may log in to the EduIDE landing page of the target environment (realm `tum`)
-    - `LANDINGPAGE_URL`: the environment under test, for example `https://e2e.eduide.student.k8s.aet.cit.tum.de` (see "Testing an environment")
-    - The Artemis variables are only used by the manual Artemis suite
-- Install dependencies and the Playwright browser
-  ```bash
-  npm ci
-  npx playwright install chromium (not needed in CI, the workflow runs in the Playwright container)
-  ```
+CI does not run the e2e suite at the moment. `keycloak-test.aet.cit.tum.de`, the Keycloak of every EduIDE test environment, answers GitHub-hosted runners with `403 Zugriff eingeschränkt`, so every CI run failed at the login. CI only runs lint, the typecheck and the unit tests (see "Where the suite runs"). Run the e2e suite from a machine in the TUM network.
+
+1. Check that your machine reaches Keycloak. This must print `200`; `403` means you are outside the allowed network.
+
+   ```bash
+   curl -s -o /dev/null -w '%{http_code}\n' https://keycloak-test.aet.cit.tum.de/realms/tum/
+   ```
+
+2. Install Node.js (LTS), the dependencies and the browser:
+
+   ```bash
+   npm ci
+   npx playwright install chromium
+   ```
+
+3. Create `playwright.env` (gitignored, read by `playwright.config.ts`) from the template and fill in the first lines:
+
+   ```bash
+   cp playwright.env.template playwright.env
+   ```
+
+   - `KEYCLOAK_USER` / `KEYCLOAK_PWD`: the test account, a local Keycloak user of realm `tum` on `keycloak-test.aet.cit.tum.de`. It is the account behind the GitHub secrets `KEYCLOAK_USER` / `KEYCLOAK_PWD` of this repository (`E2E_KEYCLOAK_*` in EduIDE-deployment). A TUM login does not work, because the suite skips the redirect to the TUM IdP and fills Keycloak's own form. Never use a personal account: the suite starts and stops sessions and deletes the workspaces of that user. Write the values without quotes; a password with `#` or spaces goes in double quotes.
+   - `LANDINGPAGE_URL`: the environment under test, without a trailing `/`. The template points at e2e, `https://e2e.eduide.student.k8s.aet.cit.tum.de`.
+   - The Artemis, benchmark and `LOCAL_URL_*` variables are only read by the other projects.
+
+4. Run the suite. It takes about 15 minutes, and the first launch after a deploy can take minutes while images are pulled.
+
+   ```bash
+   npx playwright test --project=functional --project=platform --workers=6
+   ```
+
+   To test another environment, override the URL on the command line:
+
+   ```bash
+   LANDINGPAGE_URL=https://<landing page host> npx playwright test --project=functional --project=platform --workers=6
+   ```
+
+   To run one spec file, name it: `npx playwright test tests/ide/functional/Editor.functional.spec.ts --project=functional`.
+
+5. Read the results:
+   - `npx playwright show-report` opens the HTML report with screenshots and error context.
+   - `node scripts/ci-summary.mjs` writes the CI summary (verdict, failed tests, durations, metrics) to `ci-summary/index.html`.
+   - `PW_TRACE=1` in front of the run keeps Playwright traces of failed tests. Traces hold cookies and tokens, so never share them.
+
+Things to know:
+
+- Skipped specs are expected. A spec whose template or variant the environment does not offer is skipped with the reason. e2e offers `java-17`, `java-17-standalone`, `java-25` and `java-25-standalone`, so the C, Python, Rust, JavaScript and Go specs skip there.
+- Do not start two runs against one environment, and do not run `npm run test:unit` in the same directory while an e2e run is going. Global teardown deletes the stored login in `.auth/`, which breaks the running suite.
+- A run that is cut off can leave sessions running. The next run uses them and does not stop them; stop them on the landing page if they are in the way.
 
 ## Testing an environment
 
-The target is one variable. Set `LANDINGPAGE_URL` in `playwright.env` or on the command line, or in CI pass the `environment` input of the workflow (the landing page hostname, the same string as the EduIDE-deployment environment name):
-
-```bash
-LANDINGPAGE_URL=https://e2e.eduide.student.k8s.aet.cit.tum.de npx playwright test --project=functional --project=platform --workers=4
-```
-
-Where the functional suite runs:
-
-1. Automatically after every deploy of the e2e environment: EduIDE-deployment (`deploy.yml`, job `e2e-tests`) calls `functional-tests.yml` with `environment` set to the e2e hostname and its `E2E_KEYCLOAK_*` secrets as `KEYCLOAK_USER` / `KEYCLOAK_PWD`.
-2. On pull requests and pushes to main here, against the repository variable `LANDINGPAGE_URL` (the e2e environment).
-3. By hand: `workflow_dispatch` with the `environment` input, or locally with `LANDINGPAGE_URL`.
-
-GitHub: Actions, "Functional Theia Tests", "Run workflow", type the hostname. Pushes and pull requests use the repository variable `LANDINGPAGE_URL`, which points at the e2e environment.
-
 The suite targets EduIDE 3.0 (Go control plane, new landing page). The landing page signs in at once (no login button) and shows one tile per listed template from `GET /api/v1/templates`, each with a Saved or Temporary badge. A template with variants opens a dialog to pick the project template (Maven, Gradle, ...) or an empty project. In the suite a spec's `app` is the template name (`java-17-standalone`) and its `template` the id of a variant, which a launch sends as `data.TEMPLATE`. Unlisted templates (the Artemis ones) only start from Artemis. What an environment offers is read at run time: a spec whose template or variant the environment does not offer is skipped with the reason. The landing page serves `/config.json` (Keycloak url, realm, client and the API base), which the suite reads instead of the old `config.js`.
+
+### Where the suite runs
+
+1. Locally, as described in "Run the e2e suite locally". This is the only way at the moment.
+2. CI (`functional-tests.yml`) on pull requests, pushes to main, `workflow_dispatch` and when EduIDE-deployment calls it after a deploy of e2e (`deploy.yml`, job `e2e-tests`). The `lint` job runs ESLint, Prettier, the typecheck and the unit tests. The e2e `test` job is switched off with `if: false` because of the Keycloak block above; a call from EduIDE-deployment therefore succeeds without an e2e run, and the lint job leaves a warning saying so. Switch it back on once a runner inside the TUM network or a firewall exception exists. It then reads `LANDINGPAGE_URL` from the `environment` input (the landing page hostname, the same string as the EduIDE-deployment environment name) or, without an input, from the repository variable `LANDINGPAGE_URL`.
 
 ## Run Tests
 
-- To run the functional suite on the deployed environment, run:
-  ```bash
-  npx playwright test --project=functional --project=platform --workers=6
-  ```
-  This takes about 15 minutes (13 to 15 in CI). The first launch after a deploy can take minutes while images are pulled.
+- To run the functional suite on a deployed environment, see "Run the e2e suite locally".
 - To run only the pure helper tests (no environment needed): `npm run test:unit`
-- Lint: `npm run lint` (ESLint and Prettier; `npx prettier --write .` fixes formatting). CI runs it as the `lint` job before the e2e `test` job, which only starts when lint is clean.
+- Lint: `npm run lint` (ESLint and Prettier; `npx prettier --write .` fixes formatting).
+- Typecheck: `npm run typecheck` (`tsc` with `tsconfig.json`; Playwright itself runs the specs without checking types).
+- CI runs lint, typecheck and unit tests as the `lint` job on every pull request and push.
 - To run tests locally using a Theia Instance on localhost, change the environment variable to the corresponding port and run the tests using:
 
   ```bash
@@ -146,23 +174,25 @@ The suite targets EduIDE 3.0 (Go control plane, new landing page). The landing p
 
   If the benchmark setup is hard to reproduce from this cleaned test-suite branch, compare against the development branch `feature/benchmark-test3-ui-latency`, which contains the original local benchmark campaign state and debugging history.
 
-| Project                     | Runs                                                                                                                                                                              | Where           |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
-| unit                        | Pure helper specs (`*.unit.spec.ts`), no environment                                                                                                                              | CI on every run |
-| functional                  | Specs that work in a launched session of a base template: editor, search, terminal, source control, languages, template files and tasks (`*.functional.spec.ts`, `*.ide.spec.ts`) | CI on every run |
-| platform                    | Landing page, login and logout, remaining templates, experience levels, workspace mode, session restart (`*.platform.spec.ts`)                                                    | CI on every run |
-| local                       | The functional specs against local containers (`LOCAL_URL_C`, `_JAVA`, `_PYTHON`, `_RUST`, `_JS`)                                                                                 | by hand         |
-| scale                       | Scalability tests (`*.scale.spec.ts`)                                                                                                                                             | manual workflow |
-| artillery                   | Load test with [Artillery.io](https://artillery.io), refuses to run without a valid `NUM_INSTANCES` and `LANDINGPAGE_URL`, headless unless `HEADED=true`                          | manual workflow |
-| artemis                     | Integration with Artemis (needs an Artemis test server and the exercise's Theia image, for example `java-17`)                                                                     | manual workflow |
-| benchmark                   | Language server latency, see above                                                                                                                                                | by hand         |
-| scale-setup, scale-teardown | Not meant to be run on their own, dependencies are set                                                                                                                            |                 |
+| Project                     | Runs                                                                                                                                                                              | Where            |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| unit                        | Pure helper specs (`*.unit.spec.ts`), no environment                                                                                                                              | CI on every run  |
+| functional                  | Specs that work in a launched session of a base template: editor, search, terminal, source control, languages, template files and tasks (`*.functional.spec.ts`, `*.ide.spec.ts`) | by hand (CI off) |
+| platform                    | Landing page, login and logout, remaining templates, experience levels, workspace mode, session restart (`*.platform.spec.ts`)                                                    | by hand (CI off) |
+| local                       | The functional specs against local containers (`LOCAL_URL_C`, `_JAVA`, `_PYTHON`, `_RUST`, `_JS`)                                                                                 | by hand          |
+| scale                       | Scalability tests (`*.scale.spec.ts`)                                                                                                                                             | manual workflow  |
+| artillery                   | Load test with [Artillery.io](https://artillery.io), refuses to run without a valid `NUM_INSTANCES` and `LANDINGPAGE_URL`, headless unless `HEADED=true`                          | manual workflow  |
+| artemis                     | Integration with Artemis (needs an Artemis test server and the exercise's Theia image, for example `java-17`)                                                                     | manual workflow  |
+| benchmark                   | Language server latency, see above                                                                                                                                                | by hand          |
+| scale-setup, scale-teardown | Not meant to be run on their own, dependencies are set                                                                                                                            |                  |
 
 `functional` and `platform` share one test user with a per-user session limit (operator `sessionsPerUser`, 10 on e2e). Each spec file launches the session it needs and stops it again, if this run started it. A run holds at most five sessions: three for the functional specs, two for the platform specs. Spec files of one base template (`c-standalone`/make, `java-17-standalone`/maven, `java-25-standalone`/maven, `python-standalone`, `rust-standalone`, `javascript-standalone`/node) take turns, using lock files in `test-data/locks` that global setup clears at the start of a run. The language-independent specs (editor, search, terminal, source control) share the `java-25-standalone`/maven session, because every environment offers Java; the language specs keep their own template and skip where it is not offered. A session that was already running (a leftover or another run) is used but never stopped, and a session is started in a fresh workspace: the workspace of the template is removed first, so the template copy and the template tasks are tested on a new workspace. Sessions are stopped through the EduIDE API, `DELETE /api/v1/sessions/{name}` (logging out of the landing page does not stop them); the API calls are plain `fetch` with an access token that is fetched from the SSO cookies of the stored login, never a browser context, so these calls stay out of the browser trace (a trace can still hold cookies and tokens of other requests, see below). A session or workspace does not name its variant, so the suite tells variants apart by the display title the landing page sets, which is the variant's name.
 
 Two runs against one environment at the same time are not safe: they use the same user, so the same workspaces and sessions per app and template. The `concurrency` group of `functional-tests.yml` queues runs of one repository only. When EduIDE-deployment calls the workflow, the group lives in that repository, so a pull request run here can overlap the run after a deploy. Each run stays within five sessions, so the per-user limit holds, but a template that both runs launch is one shared session. Keep manual runs away from deploys.
 
 ### When CI fails
+
+This applies once the e2e `test` job is on again. Locally the same files come from the run, see step 5 above.
 
 1. The run page: the job summary lists the verdict, counts, a table of failed, flaky and recovered tests with the first line of each error, durations per spec and the metrics. For a run called from EduIDE-deployment it appears on the caller's run page.
 2. The `ci-summary` artifact: one `index.html` with the same content and the screenshots of failed tests inline. Download, unzip, open.
@@ -176,7 +206,7 @@ The Keycloak login runs in Playwright's global setup (`fixtures/utils/global-log
 
 ### Metrics
 
-Specs record durations as Playwright annotations (HTML report) and as one JSON file each in `test-data/metrics/`, which the workflow uploads with the report:
+Specs record durations as Playwright annotations (HTML report) and as one JSON file each in `test-data/metrics/`, which the workflow uploads with the report. Global setup empties the folder at the start of every run, so a single-spec run does not show metrics of an earlier run:
 
 ```json
 {
@@ -189,7 +219,7 @@ Specs record durations as Playwright annotations (HTML report) and as one JSON f
 }
 ```
 
-`login` (time to the logged-in landing page), `launch` (tile click to IDE ready) per app and template, `task-run`, `task-build` and `task-test` per template, and `restart` (relaunch of a stopped Saved session). `launch` is written once per spec file that launches the session, the last one wins. `launch` is written once per spec file that launches the session, the last one wins.
+`login` (time to the logged-in landing page), `launch` (tile click to IDE ready) per app and template, `task-run`, `task-build` and `task-test` per template, and `restart` (relaunch of a stopped Saved session). `launch` is written once per spec file that launches the session, the last one wins.
 
 ### Running the functional suite from another repository
 
@@ -217,8 +247,9 @@ are optional and only needed by suites that reach Artemis.
 
 The job runs on `ubuntu-24.04`. It used to ask for `[self-hosted, e2e-test]`,
 which no registered runner answers to, so every run queued indefinitely. The
-environments under test are reachable from the public internet, so a hosted
-runner is enough.
+environments under test are reachable from the public internet, but their
+Keycloak blocks hosted runners, so the e2e job is off for now (see "Where the
+suite runs").
 
 `environment` is the landing page hostname; the job turns it into `LANDINGPAGE_URL=https://<environment>`. In EduIDE-deployment the environment name under `environments/` and the landing page hostname are the same string, so the caller passes its environment name through unchanged. Pushes and pull requests on this repository send no input and keep reading `LANDINGPAGE_URL` from the repository variable.
 
